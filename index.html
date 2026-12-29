@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Single Portal</title>
+<style>
+*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#071019;color:#edfaff;font-family:system-ui,-apple-system,sans-serif;touch-action:none}canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;inset:0;pointer-events:none}.top{position:absolute;left:18px;right:18px;top:16px;display:flex;justify-content:space-between;align-items:flex-start}.brand{font-weight:900;letter-spacing:.18em;font-size:12px;color:#8ce9ff}.brand b{color:#fff}.panel{background:rgba(4,12,18,.72);border:1px solid rgba(156,226,255,.18);border-radius:10px;padding:9px 12px;backdrop-filter:blur(8px);font-size:12px;letter-spacing:.08em}.portalcount{color:#65e3ff}.portalcount.off{color:#7d8992}
+#objective{position:absolute;left:50%;top:18px;transform:translateX(-50%);text-align:center;font-size:12px;letter-spacing:.12em;text-transform:uppercase}.objective-main{font-size:14px;font-weight:800;color:#fff;margin-bottom:3px}
+#crosshair{position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px;border:1px solid rgba(255,255,255,.7);border-radius:50%;box-shadow:0 0 12px rgba(95,224,255,.5)}#crosshair:before,#crosshair:after{content:"";position:absolute;background:white}#crosshair:before{width:4px;height:1px;left:5px;top:7px}#crosshair:after{width:1px;height:4px;left:7px;top:5px}
+#message{position:absolute;left:50%;bottom:86px;transform:translateX(-50%);opacity:0;transition:.25s;background:#071219dd;border:1px solid #69dbff55;color:#c9f5ff;padding:9px 14px;border-radius:8px;font-size:13px;white-space:nowrap}#message.show{opacity:1}
+#menu{position:absolute;inset:0;display:grid;place-items:center;background:linear-gradient(135deg,rgba(3,10,16,.78),rgba(3,10,16,.35));pointer-events:auto}.card{text-align:center;width:min(520px,calc(100% - 40px));border:1px solid #72dfff38;border-radius:18px;padding:30px;background:rgba(5,15,22,.88);box-shadow:0 25px 80px #0008}.card h1{font-size:clamp(38px,8vw,72px);margin:0;line-height:.9;letter-spacing:-.05em}.card h1 span{color:#69dbff}.card p{color:#9bb1ba;line-height:1.6}.card button{pointer-events:auto;border:1px solid #72daf7;background:#a8efff;color:#09202a;font-weight:900;letter-spacing:.12em;text-transform:uppercase;padding:14px 22px;border-radius:8px;cursor:pointer}
+#controls{position:absolute;inset:0;display:none}.stick{position:absolute;bottom:24px;width:112px;height:112px;border:1px solid #ffffff22;border-radius:50%;background:#05101955}.stick.left{left:20px}.stick.right{right:20px}.knob{position:absolute;width:48px;height:48px;left:32px;top:32px;border-radius:50%;background:#9eefff33;border:1px solid #b9efff66}.action{position:absolute;right:20px;bottom:150px;width:74px;height:74px;border-radius:50%;border:1px solid #8fdffa55;background:#6fd8f044;color:#eaffff;font-size:11px;font-weight:900;pointer-events:auto}.action.jump{right:104px}
+@media(pointer:coarse){#controls{display:block}.top{top:10px}.brand{display:none}#objective{top:10px}.panel{padding:7px 9px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+<div class="top"><div class="brand">SINGLE <b>PORTAL</b></div><div id="objective"><div class="objective-main" id="objectiveMain">REACH THE EXIT</div><div id="objectiveSub">SECTOR 01</div></div><div class="panel"><span class="portalcount" id="portalStatus">● PORTAL READY</span></div></div>
+<div id="crosshair"></div><div id="message"></div>
+<div id="controls"><div class="stick left" id="moveStick"><div class="knob" id="moveKnob"></div></div><div class="stick right" id="lookStick"><div class="knob" id="lookKnob"></div></div><button class="action jump" id="jumpBtn">JUMP</button><button class="action" id="portalBtn">PLACE</button></div>
+<div id="menu"><div class="card"><h1>SINGLE <span>PORTAL</span></h1><p>Place one portal. Reach the cyan exit.<br>Use it to cross gaps and bypass locked routes.</p><button id="startBtn">Enter Sector</button></div></div>
+</div>
+<script src="three.min.js"></script>
+<script>
+const canvas=document.getElementById('game'),menu=document.getElementById('menu'),message=document.getElementById('message');
+let scene,camera,renderer,clock;let started=false,won=false,portal=null,portalMesh=null,portalLight=null;
+const keys={};let yaw=0,pitch=0;let position=new THREE.Vector3(0,1.65,8),velocity=new THREE.Vector3(),grounded=false;
+const moveTouch={id:null,x:0,y:0},lookTouch={id:null,x:0,y:0};
+let portalDest=new THREE.Vector3(-9,1.65,-8); // exit-side destination
+
+function mat(c,rough=.7,metal=.1){return new THREE.MeshStandardMaterial({color:c,roughness:rough,metalness:metal});}
+function box(x,y,z,sx,sy,sz,color,rough){const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat(color,rough));m.position.set(x,y,z);m.receiveShadow=m.castShadow=true;scene.add(m);return m}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x071019);scene.fog=new THREE.Fog(0x071019,18,42);
+ camera=new THREE.PerspectiveCamera(74,innerWidth/innerHeight,.05,100);camera.rotation.order='YXZ';
+ renderer=new THREE.WebGLRenderer({canvas,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+ scene.add(new THREE.HemisphereLight(0x9bdcff,0x182127,1.5));const sun=new THREE.DirectionalLight(0xccecff,2);sun.position.set(-8,18,10);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+ // floor and architecture
+ box(0,-.15,0,24,.3,24,0x17252b,.95);box(-11,2,0,.3,4,24,0x26383d,.8);box(11,2,0,.3,4,24,0x26383d,.8);box(0,2,-11,22,.4,.3,0x26383d,.8);box(0,2,11,22,.4,.3,0x26383d,.8);
+ // central split canyon; portal takes player across
+ box(-6,1,-1,8,2,10,0x1d3035,.85);box(6,1,-1,8,2,10,0x1d3035,.85);
+ box(-10,1,-7,4,2,6,0x26383d,.8);box(9,1,-7,4,2,6,0x26383d,.8);
+ // bright guide rails
+ box(-6,.08,4,8,.12,.12,0xffa75a,.3);box(6,.08,4,8,.12,.12,0xffa75a,.3);
+ // exit
+ const exit=new THREE.Mesh(new THREE.TorusGeometry(1.05,.09,12,40),new THREE.MeshBasicMaterial({color:0x67f6ff}));exit.position.set(9,1.55,-9);exit.userData.exit=true;scene.add(exit);const exitCore=new THREE.Mesh(new THREE.CircleGeometry(.96,32),new THREE.MeshBasicMaterial({color:0x183b44,transparent:true,opacity:.9,side:THREE.DoubleSide}));exitCore.position.copy(exit.position);exitCore.lookAt(0,1.55,-9);scene.add(exitCore);
+ // visual blocks
+ for(let i=-8;i<=8;i+=4){box(i,1.05,-10,1.2,2.1,1.2,i%8?0x31474a:0x40575a,.7)}
+ clock=new THREE.Clock();animate();
+}
+function placePortal(){if(won)return;if(!portal){portal={pos:position.clone(),yaw:yaw};portalMesh=new THREE.Mesh(new THREE.TorusGeometry(.82,.10,12,48),new THREE.MeshBasicMaterial({color:0x73eaff}));portalMesh.position.copy(portal.pos);portalMesh.position.y=1.55;portalMesh.lookAt(camera.position.clone().add(new THREE.Vector3(Math.sin(yaw),0,-Math.cos(yaw)).multiplyScalar(-1)));scene.add(portalMesh);portalLight=new THREE.PointLight(0x55dfff,3,5);portalLight.position.copy(portalMesh.position);scene.add(portalLight);document.getElementById('portalStatus').textContent='● PORTAL LINKED';document.getElementById('portalStatus').className='portalcount';toast('PORTAL PLACED — ONLY ONE AVAILABLE')}else{toast('PORTAL ALREADY PLACED')}
+}
+function teleport(){if(!portal)return;const d=position.distanceTo(portal.pos);if(d<1.55){position.copy(portalDest);velocity.set(0,0,0);toast('LINK TRIGGERED')} }
+function toast(t){message.textContent=t;message.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>message.classList.remove('show'),1800)}
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.05);
+ if(started&&!won){
+ let forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-moveTouch.y*.018;let right=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+moveTouch.x*.018;
+ yaw-=lookTouch.x*.0022;if(Math.abs(lookTouch.x)>0.1)lookTouch.x*=.7;
+ pitch-=lookTouch.y*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch));if(Math.abs(lookTouch.y)>0.1)lookTouch.y*=.7;
+ const sin=Math.sin(yaw),cos=Math.cos(yaw);const wish=new THREE.Vector3(right*cos+forward*sin,0,right*sin-forward*cos); // fixed camera-relative axes
+ if(wish.lengthSq()>1)wish.normalize();const speed=keys.ShiftLeft?6.4:4.2;velocity.x+=((wish.x*speed)-velocity.x)*Math.min(1,dt*12);velocity.z+=((wish.z*speed)-velocity.z)*Math.min(1,dt*12);
+ velocity.y-=16*dt;if(keys.Space||jumpQueued){if(grounded){velocity.y=7;jumpQueued=false}grounded=false}
+ position.addScaledVector(velocity,dt);
+ // simple world collision boundaries
+ position.x=Math.max(-10.5,Math.min(10.5,position.x));position.z=Math.max(-10.5,Math.min(10.5,position.z));
+ // height and walkable platforms
+ let floor=-.15+1.65;let onTop=false;const spans=[[-10,-2,-10,-6],[-2,10,-10,-6],[-10,-2,-4,5],[2,10,-4,5],[ -11,11,-11,11]];
+ // Basic floor plane except bridge gap, with platform tops
+ if(position.x<-2&&position.x>-10&&position.z>-5&&position.z<4||position.x>2&&position.x<10&&position.z>-5&&position.z<4||Math.abs(position.x)<2&&position.z>4&&position.z<10){floor=-.15+1.65}else if(Math.abs(position.x)>2&&position.z>-11&&position.z<-5){floor=-.15+1.65}else floor=-.15+1.65;
+ if(position.y<1.65){position.y=1.65;velocity.y=0;grounded=true}
+ camera.position.copy(position);camera.rotation.set(pitch,yaw,0);
+ teleport();
+ if(position.distanceTo(new THREE.Vector3(9,1.55,-9))<1.35){won=true;document.getElementById('objectiveMain').textContent='SECTOR COMPLETE';document.getElementById('objectiveSub').textContent='EXIT REACHED';toast('SECTOR CLEARED');setTimeout(()=>menu.style.display='grid',700)}
+ }
+ if(portalMesh){portalMesh.rotation.z+=dt*.9;portalLight.intensity=2.5+Math.sin(performance.now*.004)*.5}
+ renderer.render(scene,camera);
+}
+let jumpQueued=false;
+document.getElementById('startBtn').onclick=()=>{menu.style.display='none';started=true;canvas.requestPointerLock&&canvas.requestPointerLock();toast('CLICK A SURFACE TO PLACE THE PORTAL')};
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){yaw-=e.movementX*.0022;pitch-=e.movementY*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch))}});
+canvas.addEventListener('click',()=>{if(started&&document.pointerLockElement!==canvas)canvas.requestPointerLock();else if(started)placePortal()});
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'||e.code==='KeyF')placePortal();if(e.code==='Space')jumpQueued=true});document.addEventListener('keyup',e=>keys[e.code]=false);
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+function setupStick(el,knob,touchObj){el.addEventListener('touchstart',e=>{e.preventEvent;const t=e.changedTouches[0];touchObj.id=t.identifier}, {passive:false});el.addEventListener('touchmove',e=>{e.preventDefault();for(const t of e.changedTouches){if(t.identifier===touchObj.id){const r=el.getBoundingClientRect(),dx=t.clientX-(r.left+r.width/2),dy=t.clientY-(r.top+r.height/2),len=Math.hypot(dx,dy),scale=len>38?38/len:1;touchObj.x=dx*scale/38;touchObj.y=dy*scale/38;knob.style.transform=`translate(${dx*scale}px,${dy*scale}px)`}}},{passive:false});el.addEventListener('touchend',e=>{for(const t of e.changedTouches){if(t.identifier===touchObj.id){touchObj.id=null;touchObj.x=touchObj.y=0;knob.style.transform=''}}})}
+setupStick(document.getElementById('moveStick'),document.getElementById('moveKnob'),moveTouch);setupStick(document.getElementById('lookStick'),document.getElementById('lookKnob'),lookTouch);
+document.getElementById('jumpBtn').ontouchstart=e=>{e.preventDefault();jumpQueued=true};document.getElementById('portalBtn').ontouchstart=e=>{e.preventPrevent?e.preventDefault():null;placePortal()};
+init();
+</script>
+</body>
+</html>
